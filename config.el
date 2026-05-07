@@ -176,3 +176,14 @@
     :major-modes '(kotlin-mode)
     :priority 1  ; <--- 注意：如果你想优先用官方的，建议设为 1
     :server-id 'kotlin-jb-lsp)))
+
+
+(use-package! treesit-auto
+  :custom
+  ;; 遇到没有语法库的情况时，弹窗询问是否下载（你也可以改成 t，让它静默自动下载）
+  (treesit-auto-install 'prompt)
+  :config
+  ;; 自动将所有支持的语言后缀（如 .ts, .py）映射到对应的 -ts-mode
+  (treesit-auto-add-to-auto-mode-alist 'all)
+  ;; 全局启用 treesit-auto
+  (global-treesit-auto-mode))
