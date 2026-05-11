@@ -187,3 +187,14 @@
   (treesit-auto-add-to-auto-mode-alist 'all)
   ;; 全局启用 treesit-auto
   (global-treesit-auto-mode))
+
+
+
+(use-package! combobulate
+  :hook ((tsx-ts-mode
+          typescript-ts-mode
+          js-ts-mode
+          html-ts-mode
+          css-ts-mode
+          python-ts-mode)
+         . combobulate-mode))

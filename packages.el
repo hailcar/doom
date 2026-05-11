@@ -55,3 +55,5 @@
 
 
 (package! treesit-auto)
+(package! evil-matchit)
+(package! combobulate)
