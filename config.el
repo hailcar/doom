@@ -198,3 +198,23 @@
           css-ts-mode
           python-ts-mode)
          . combobulate-mode))
+
+(use-package! lsp-tailwindcss
+  :after lsp-mode
+  :init
+  (setq lsp-tailwindcss-add-on-mode t)
+  :config
+  (setq lsp-tailwindcss-class-attributes
+        ["class" "className"])
+
+  (setq lsp-tailwindcss-experimental-class-regex
+        ["clsx\\(([^)]*)\\)"
+         "cn\\(([^)]*)\\)"
+         "cva\\(([^)]*)\\)"]))
+
+(add-hook 'css-mode-hook #'rainbow-mode)
+
+
+(after! lsp-tailwindcss
+  (setq lsp-tailwindcss-server-command
+        '("tailwindcss-language-server" "--stdio")))
