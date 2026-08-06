@@ -98,8 +98,8 @@
       lsp-pyright-auto-search-paths t))))
 
 ;; Open-source Pyright/BasedPyright does not index every symbol exported by
-;; third-party packages.  Supply Pydantic's public exports as an additional
-;; Company backend and insert the selected import with isort.
+;; third-party packages.  Supply Pydantic's public exports through Emacs's
+;; standard completion-at-point API and insert the selected import with isort.
 (defvar my/python-pydantic-symbol-cache (make-hash-table :test #'equal))
 
 (defun my/python-pydantic-symbols ()
@@ -139,28 +139,28 @@
               (message "isort could not add `%s' (exit %s)" statement status)))
         (kill-buffer output)))))
 
-(defun my/company-pydantic (command &optional arg &rest _ignored)
-  "Company backend for Pydantic exports with automatic imports."
-  (interactive (list 'interactive))
-  (pcase command
-    ('interactive (company-begin-backend 'my/company-pydantic))
-    ('prefix (and (derived-mode-p 'python-base-mode)
-                  (not (nth 8 (syntax-ppss)))
-                  (company-grab-symbol)))
-    ('candidates (all-completions arg (my/python-pydantic-symbols)))
-    ('annotation "  [pydantic auto-import]")
-    ('post-completion (my/python-add-import-with-isort "pydantic" arg))
-    ('sorted t)
-    ('no-cache t)))
+(defun my/python-pydantic-completion-at-point ()
+  "Complete Pydantic exports and automatically add the selected import."
+  (when (and (derived-mode-p 'python-base-mode)
+             (not (nth 8 (syntax-ppss))))
+    (when-let ((bounds (bounds-of-thing-at-point 'symbol)))
+      (list (car bounds)
+            (cdr bounds)
+            (my/python-pydantic-symbols)
+            :annotation-function
+            (lambda (_candidate) "  [pydantic auto-import]")
+            :exclusive 'no
+            :exit-function
+            (lambda (candidate status)
+              (when (eq status 'finished)
+                (my/python-add-import-with-isort "pydantic" candidate)))))))
 
 (defun my/python-enable-company-completion ()
-  "Load and configure Company for the current Python buffer."
+  "Enable Company and Pydantic completion for the current Python buffer."
   (require 'company)
-  (company-mode 1)
-  (setq-local company-backends
-              '((my/company-pydantic :with
-                 company-capf
-                 company-yasnippet))))
+  (add-hook 'completion-at-point-functions
+            #'my/python-pydantic-completion-at-point nil t)
+  (company-mode 1))
 
 (add-hook 'python-mode-hook #'my/python-enable-company-completion)
 (add-hook 'python-ts-mode-hook #'my/python-enable-company-completion)
