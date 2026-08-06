@@ -153,13 +153,17 @@
     ('sorted t)
     ('no-cache t)))
 
-(after! company
-  (add-hook! '(python-mode-hook python-ts-mode-hook)
-    (company-mode 1)
-    (setq-local company-backends
-                '((my/company-pydantic :with
-                   company-capf
-                   company-yasnippet)))))
+(defun my/python-enable-company-completion ()
+  "Load and configure Company for the current Python buffer."
+  (require 'company)
+  (company-mode 1)
+  (setq-local company-backends
+              '((my/company-pydantic :with
+                 company-capf
+                 company-yasnippet))))
+
+(add-hook 'python-mode-hook #'my/python-enable-company-completion)
+(add-hook 'python-ts-mode-hook #'my/python-enable-company-completion)
 
 ;; 使用 key-chord 或者 evil 自带的设置
 (setq evil-escape-key-sequence "fd")
