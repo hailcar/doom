@@ -155,9 +155,10 @@
 
 (after! company
   (add-hook! '(python-mode-hook python-ts-mode-hook)
+    (company-mode 1)
     (setq-local company-backends
-                '((company-capf :with
-                   my/company-pydantic
+                '((my/company-pydantic :with
+                   company-capf
                    company-yasnippet)))))
 
 ;; 使用 key-chord 或者 evil 自带的设置
