@@ -155,15 +155,26 @@
               (when (eq status 'finished)
                 (my/python-add-import-with-isort "pydantic" candidate)))))))
 
+(defun my/python-prioritize-pydantic-completion ()
+  "Keep Pydantic completion ahead of LSP completion in Python buffers."
+  (when (derived-mode-p 'python-base-mode)
+    ;; lsp-completion-mode prepends its CAPF after the major-mode hooks run.
+    ;; Reinsert ours at the front; `:exclusive no' preserves the LSP fallback.
+    (remove-hook 'completion-at-point-functions
+                 #'my/python-pydantic-completion-at-point t)
+    (add-hook 'completion-at-point-functions
+              #'my/python-pydantic-completion-at-point nil t)))
+
 (defun my/python-enable-company-completion ()
   "Enable Company and Pydantic completion for the current Python buffer."
   (require 'company)
-  (add-hook 'completion-at-point-functions
-            #'my/python-pydantic-completion-at-point nil t)
+  (my/python-prioritize-pydantic-completion)
   (company-mode 1))
 
 (add-hook 'python-mode-hook #'my/python-enable-company-completion)
 (add-hook 'python-ts-mode-hook #'my/python-enable-company-completion)
+(add-hook 'lsp-completion-mode-hook
+          #'my/python-prioritize-pydantic-completion)
 
 ;; 使用 key-chord 或者 evil 自带的设置
 (setq evil-escape-key-sequence "fd")
