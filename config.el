@@ -78,21 +78,87 @@
 
 
 
+(setq lsp-pyright-langserver-command "basedpyright")
+
 (after! lsp-mode
-  ;; 告诉 lsp-mode 使用 basedpyright
-  ;; Doom 的 python 模块通常使用 lsp-pyright 插件
-  ;; 核心：开启额外文本编辑支持（自动导入的关键）
-  (setq lsp-enable-snippet nil)
-  (setq lsp-completion-enable-additional-text-edit t))
+  (setq lsp-enable-snippet nil
+        lsp-completion-enable-additional-text-edit t))
 
 (after! lsp-pyright
-  ;; 开启基于 basedpyright 的自动导入建议
-  (setq lsp-pyright-auto-import-completions t)
+  (setq lsp-pyright-auto-import-completions t
+        lsp-pyright-type-checking-mode "basic"
+        lsp-pyright-auto-search-paths t)
 
-  ;; 推荐配置：basedpyright 的增强功能
-  (setq lsp-pyright-typechecking-mode "basic") ;; 可选 "standard" 获取更严格的检查
-  (setq lsp-pyright-auto-search-paths t)       ;; 自动搜索项目路径
-  (setq lsp-pyright-use-library-code-for-types t)) ;; 使用库代码生成类型提示kkkkkkkkkk
+  ;; basedpyright 1.28+ no longer accepts python.analysis.* settings.
+  ;; lsp-pyright still sends that legacy namespace for several options.
+  (lsp-register-custom-settings
+   '(("basedpyright.analysis.autoImportCompletions"
+      lsp-pyright-auto-import-completions t)
+     ("basedpyright.analysis.autoSearchPaths"
+      lsp-pyright-auto-search-paths t))))
+
+;; Open-source Pyright/BasedPyright does not index every symbol exported by
+;; third-party packages.  Supply Pydantic's public exports as an additional
+;; Company backend and insert the selected import with isort.
+(defvar my/python-pydantic-symbol-cache (make-hash-table :test #'equal))
+
+(defun my/python-pydantic-symbols ()
+  "Return Pydantic's public symbols for the current Python environment."
+  (when-let ((python
+              (or (when-let ((root (locate-dominating-file
+                                    default-directory ".venv/bin/python")))
+                    (let ((venv-python
+                           (expand-file-name ".venv/bin/python" root)))
+                      (and (file-executable-p venv-python) venv-python)))
+                  (+python-executable-find "python"))))
+    (or (gethash python my/python-pydantic-symbol-cache)
+        (with-temp-buffer
+          (when (zerop
+                 (call-process
+                  python nil t nil "-c"
+                  (concat "import pydantic\n"
+                          "print('\\n'.join(sorted(pydantic.__all__)))")))
+            (let ((symbols (split-string (buffer-string) "\n" t)))
+              (puthash python symbols my/python-pydantic-symbol-cache)
+              symbols))))))
+
+(defun my/python-add-import-with-isort (module symbol)
+  "Add `from MODULE import SYMBOL' to the current buffer using isort."
+  (when-let ((isort (executable-find "isort")))
+    (let ((source (current-buffer))
+          (output (generate-new-buffer " *python-isort*"))
+          (statement (format "from %s import %s" module symbol)))
+      (unwind-protect
+          (let ((status
+                 (call-process-region
+                  (point-min) (point-max) isort nil (list output t) nil
+                  "-" "--add-import" statement)))
+            (if (zerop status)
+                (with-current-buffer source
+                  (replace-buffer-contents output))
+              (message "isort could not add `%s' (exit %s)" statement status)))
+        (kill-buffer output)))))
+
+(defun my/company-pydantic (command &optional arg &rest _ignored)
+  "Company backend for Pydantic exports with automatic imports."
+  (interactive (list 'interactive))
+  (pcase command
+    ('interactive (company-begin-backend 'my/company-pydantic))
+    ('prefix (and (derived-mode-p 'python-base-mode)
+                  (not (nth 8 (syntax-ppss)))
+                  (company-grab-symbol)))
+    ('candidates (all-completions arg (my/python-pydantic-symbols)))
+    ('annotation "  [pydantic auto-import]")
+    ('post-completion (my/python-add-import-with-isort "pydantic" arg))
+    ('sorted t)
+    ('no-cache t)))
+
+(after! company
+  (add-hook! '(python-mode-hook python-ts-mode-hook)
+    (setq-local company-backends
+                '((company-capf :with
+                   my/company-pydantic
+                   company-yasnippet)))))
 
 ;; 使用 key-chord 或者 evil 自带的设置
 (setq evil-escape-key-sequence "fd")
@@ -107,27 +173,6 @@
         '("-Xmx2G" "-XX:+UseG1GC" "-XX:+UseStringDeduplication"))
   ;; 自动构建项目
   (setq lsp-java-autobuild-enabled t))
-
-;; 优化 Company 后端配置，解决 Marker 错误
-(after! company
-  (setq company-backends
-        '((company-capf :with company-yasnippet) ; 尝试使用 :with 代替 :separate
-          company-files
-          company-keywords))
-
-  ;; 针对 asyncio 或异步补全的健壮性修复
-  (defun my-fix-company-marker-error (candidates)
-    "如果 candidate 为空，确保不触发后续可能导致 Marker 报错的动作。"
-    (if (null candidates)
-        nil
-      candidates))
-
-  ;; 建议在 post-completion 阶段增加保护检查
-  (advice-add 'company--post-completion :before
-              (lambda (&rest _)
-                (unless (marker-position (point-marker))
-                  (message "Company: 拦截到无效标记点，防止崩溃"))))
-)
 
 (with-eval-after-load 'lsp-java
   ;; 定义一个清理函数
