@@ -59,3 +59,5 @@
 (package! combobulate)
 (package! lsp-tailwindcss)
 (package! rainbow-mode)
+
+(package! flymake-ruff)
