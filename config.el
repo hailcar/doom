@@ -83,6 +83,12 @@
   (add-to-list 'eglot-server-programs
                '((python-base-mode :language-id "python") . ("ty" "server")))
 
+  ;; This variable is buffer-local; set the default for new project buffers.
+  (setq-default eglot-workspace-configuration
+                (plist-put (default-value 'eglot-workspace-configuration)
+                           :ty '(:completions (:autoImport t
+                                              :completeFunctionParentheses t))))
+
   ;; Eglot displays insertText, hiding ty's "(import module)" label suffix.
   (defadvice! my/python-eglot-import-annotation-a (completion)
     :filter-return #'eglot-completion-at-point
@@ -101,6 +107,15 @@
                   (concat (when source (concat " — " source))
                           (when annotate (funcall annotate candidate))))))))
     completion))
+
+(after! python
+  (map! :map python-base-mode-map
+        :localleader
+        (:prefix ("l" . "language")
+         :desc "Code actions"       "a" #'eglot-code-actions
+         :desc "Rename symbol"      "r" #'eglot-rename
+         :desc "Toggle inlay hints" "h" #'eglot-inlay-hints-mode
+         :desc "Buffer diagnostics" "d" #'flymake-show-buffer-diagnostics)))
 
 (use-package! flymake-ruff
   :commands flymake-ruff-load)
