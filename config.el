@@ -104,7 +104,7 @@
               lsp-enable-symbol-highlighting t
               lsp-enable-imenu t
               lsp-enable-folding t
-              lsp-headerline-breadcrumb-enable t
+              lsp-headerline-breadcrumb-enable nil
               lsp-modeline-code-actions-enable t
               lsp-modeline-diagnostics-enable t
               lsp-completion-show-detail t
