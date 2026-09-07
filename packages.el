@@ -57,6 +57,5 @@
 (package! treesit-auto)
 (package! evil-matchit)
 (package! combobulate)
+(package! lsp-tailwindcss)
 (package! rainbow-mode)
-
-(package! flymake-ruff)

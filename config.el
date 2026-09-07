@@ -78,157 +78,130 @@
 
 
 
-;; Python: ty is the only LSP server; Ruff handles linting and formatting.
-(after! eglot
-  (add-to-list 'eglot-server-programs
-               '((python-base-mode :language-id "python") . ("ty" "server")))
+(setq lsp-pyright-langserver-command "basedpyright")
 
-  ;; This variable is buffer-local; set the default for new project buffers.
-  (setq-default eglot-workspace-configuration
-                (plist-put (default-value 'eglot-workspace-configuration)
-                           :ty '(:completions (:autoImport t
-                                              :completeFunctionParentheses t))))
+(after! lsp-mode
+  (setq lsp-enable-snippet nil
+        lsp-completion-enable-additional-text-edit t))
 
-  ;; Eglot displays insertText, hiding ty's "(import module)" label suffix.
-  (defadvice! my/python-eglot-import-annotation-a (completion)
-    :filter-return #'eglot-completion-at-point
-    (when (and completion (derived-mode-p 'python-base-mode))
-      (let* ((properties (nthcdr 3 completion))
-             (annotate (plist-get properties :annotation-function)))
-        (setf (plist-get (nthcdr 3 completion) :annotation-function)
-              (lambda (candidate)
-                (let* ((item (get-text-property 0 'eglot--lsp-item candidate))
-                       (label (plist-get item :label))
-                       (source
-                        (and (stringp label)
-                             (save-match-data
-                               (when (string-match " (import \\([^)]+\\))\\'" label)
-                                 (match-string 1 label))))))
-                  (concat (when source (concat " — " source))
-                          (when annotate (funcall annotate candidate))))))))
-    completion))
+(after! lsp-pyright
+  (setq lsp-pyright-auto-import-completions t
+        lsp-pyright-type-checking-mode "basic"
+        lsp-pyright-auto-search-paths t)
 
-(after! python
-  (map! :map python-base-mode-map
-        :localleader
-        (:prefix ("l" . "language")
-         :desc "Code actions"       "a" #'eglot-code-actions
-         :desc "Rename symbol"      "r" #'eglot-rename
-         :desc "Toggle inlay hints" "h" #'eglot-inlay-hints-mode
-         :desc "Buffer diagnostics" "d" #'flymake-show-buffer-diagnostics)))
+  ;; basedpyright 1.28+ no longer accepts python.analysis.* settings.
+  ;; lsp-pyright still sends that legacy namespace for several options.
+  (lsp-register-custom-settings
+   '(("basedpyright.analysis.autoImportCompletions"
+      lsp-pyright-auto-import-completions t)
+     ("basedpyright.analysis.autoSearchPaths"
+      lsp-pyright-auto-search-paths t))))
 
-(use-package! flymake-ruff
-  :commands flymake-ruff-load)
+;; Open-source Pyright/BasedPyright does not index every symbol exported by
+;; third-party packages.  Supply Pydantic's public exports through Emacs's
+;; standard completion-at-point API and insert the selected import with isort.
+(defvar my/python-pydantic-symbol-cache (make-hash-table :test #'equal))
 
-(defun my/python-flymake-setup ()
-  "Use Flymake for Python while leaving other languages on Flycheck."
-  (require 'eglot)
-  ;; Doom's syntax module otherwise keeps Eglot out of Flymake.
-  (setq-local eglot-stay-out-of (remq 'flymake eglot-stay-out-of))
-  (setq-local flycheck-global-modes nil)
-  (when (bound-and-true-p flycheck-mode)
-    (flycheck-mode -1))
-  (remove-hook 'flymake-diagnostic-functions #'python-flymake t)
-  (flymake-ruff-load)
-  (flymake-mode 1))
+(defun my/python-pydantic-symbols ()
+  "Return Pydantic's public symbols for the current Python environment."
+  (when-let ((python
+              (or (when-let ((root (locate-dominating-file
+                                    default-directory ".venv/bin/python")))
+                    (let ((venv-python
+                           (expand-file-name ".venv/bin/python" root)))
+                      (and (file-executable-p venv-python) venv-python)))
+                  (+python-executable-find "python"))))
+    (or (gethash python my/python-pydantic-symbol-cache)
+        (with-temp-buffer
+          (when (zerop
+                 (call-process
+                  python nil t nil "-c"
+                  (concat "import pydantic\n"
+                          "print('\\n'.join(sorted(pydantic.__all__)))")))
+            (let ((symbols (split-string (buffer-string) "\n" t)))
+              (puthash python symbols my/python-pydantic-symbol-cache)
+              symbols))))))
 
-(add-hook 'python-base-mode-hook #'my/python-flymake-setup)
+(defun my/python-add-import-with-isort (module symbol)
+  "Add `from MODULE import SYMBOL' to the current buffer using isort."
+  (when-let ((isort (executable-find "isort")))
+    (let ((source (current-buffer))
+          (output (generate-new-buffer " *python-isort*"))
+          (statement (format "from %s import %s" module symbol)))
+      (unwind-protect
+          (let ((status
+                 (call-process-region
+                  (point-min) (point-max) isort nil (list output t) nil
+                  "-" "--add-import" statement)))
+            (if (zerop status)
+                (with-current-buffer source
+                  (replace-buffer-contents output))
+              (message "isort could not add `%s' (exit %s)" statement status)))
+        (kill-buffer output)))))
 
-(after! flycheck
-  ;; Doom enables this bridge globally, but Python uses Flymake directly.
-  (defadvice! my/python-inhibit-flycheck-eglot-a (&rest _)
-    :before-while #'flycheck-eglot-mode
-    (not (derived-mode-p 'python-base-mode))))
+(defun my/python-pydantic-completion-at-point ()
+  "Complete Pydantic exports and automatically add the selected import."
+  (when (and (derived-mode-p 'python-base-mode)
+             (not (nth 8 (syntax-ppss))))
+    (when-let ((bounds (bounds-of-thing-at-point 'symbol)))
+      (list (car bounds)
+            (cdr bounds)
+            (my/python-pydantic-symbols)
+            :annotation-function
+            (lambda (_candidate) "  [pydantic auto-import]")
+            :exclusive 'no
+            :exit-function
+            (lambda (candidate status)
+              (when (eq status 'finished)
+                (my/python-add-import-with-isort "pydantic" candidate)))))))
 
-;; Eglot replaces Flymake backends on connection; restore Ruff afterwards.
-(add-hook! 'eglot-managed-mode-hook
+(defun my/python-prioritize-pydantic-completion ()
+  "Keep Pydantic completion ahead of LSP completion in Python buffers."
   (when (derived-mode-p 'python-base-mode)
-    (flymake-ruff-load)))
+    ;; lsp-completion-mode prepends its CAPF after the major-mode hooks run.
+    ;; Reinsert ours at the front; `:exclusive no' preserves the LSP fallback.
+    (remove-hook 'completion-at-point-functions
+                 #'my/python-pydantic-completion-at-point t)
+    (add-hook 'completion-at-point-functions
+              #'my/python-pydantic-completion-at-point nil t)))
 
-(after! apheleia
-  (setf (alist-get 'python-mode apheleia-mode-alist) 'ruff
-        (alist-get 'python-ts-mode apheleia-mode-alist) 'ruff))
+(defun my/python-enable-company-completion ()
+  "Enable Company and Pydantic completion for the current Python buffer."
+  (require 'company)
+  (my/python-prioritize-pydantic-completion)
+  (company-mode 1))
+
+(add-hook 'python-mode-hook #'my/python-enable-company-completion)
+(add-hook 'python-ts-mode-hook #'my/python-enable-company-completion)
+(add-hook 'lsp-completion-mode-hook
+          #'my/python-prioritize-pydantic-completion)
 
 ;; 使用 key-chord 或者 evil 自带的设置
 (setq evil-escape-key-sequence "fd")
 (setq evil-escape-delay 0.23) ; 设置连按的时间间隔
 
 
-(after! eglot
-  ;; Keep each Java project's JDTLS workspace separate, even for equal basenames.
-  (defun my/eglot-jdtls-contact (_interactive project)
-    (list "jdtls"
-          "--jvm-arg=-Xmx2G"
-          "--jvm-arg=-XX:+UseG1GC"
-          "--jvm-arg=-XX:+UseStringDeduplication"
-          "-data" (expand-file-name (sha1 (project-root project))
-                                    (expand-file-name "jdtls/" doom-cache-dir))
-          :initializationOptions
-          '(:settings (:java (:import (:gradle (:enabled t))
-                             :autobuild (:enabled t))))))
+(after! lsp-java
+  ;; 开启 Gradle 项目自动导入
+  (setq lsp-java-import-gradle-enabled t)
+  ;; 如果你的 Gradle 很大，可以增加内存限制
+  (setq lsp-java-vmargs
+        '("-Xmx2G" "-XX:+UseG1GC" "-XX:+UseStringDeduplication"))
+  ;; 自动构建项目
+  (setq lsp-java-autobuild-enabled t))
 
-  (add-to-list 'eglot-server-programs
-               '((java-mode java-ts-mode) . my/eglot-jdtls-contact))
-  (add-to-list 'eglot-server-programs
-               '((kotlin-mode kotlin-ts-mode) . ("kotlin-lsp" "--stdio")))
-  (add-to-list 'eglot-server-programs
-               '(((js-mode :language-id "javascript")
-                  (js-ts-mode :language-id "javascript")
-                  (js2-mode :language-id "javascript")
-                  (rjsx-mode :language-id "javascriptreact")
-                  (typescript-mode :language-id "typescript")
-                  (typescript-ts-mode :language-id "typescript")
-                  (tsx-ts-mode :language-id "typescriptreact"))
-                 . ("typescript-language-server" "--stdio")))
-  (add-to-list 'eglot-server-programs
-               '(((web-mode :language-id "html")
-                  (html-mode :language-id "html")
-                  (html-ts-mode :language-id "html"))
-                 . ("vscode-html-language-server" "--stdio")))
-  (add-to-list 'eglot-server-programs
-               '(((css-mode :language-id "css")
-                  (css-ts-mode :language-id "css")
-                  (scss-mode :language-id "scss"))
-                 . ("vscode-css-language-server" "--stdio")))
-  (add-to-list 'eglot-server-programs
-               '(((json-mode :language-id "json")
-                  (json-ts-mode :language-id "json")
-                  (js-json-mode :language-id "json"))
-                 . ("vscode-json-language-server" "--stdio")))
-  (add-to-list 'eglot-server-programs
-               '((yaml-mode yaml-ts-mode) . ("yaml-language-server" "--stdio")))
+(with-eval-after-load 'lsp-java
+  ;; 定义一个清理函数
+  (defun my/lsp-java-remove-release-suffix (orig-fun &rest args)
+    "在执行原函数后，对结果进行后处理（如果原函数返回的是版本字符串或包含版本信息的列表）"
+    (let ((result (apply orig-fun args)))
+      (if (stringp result)
+          (replace-regexp-in-string "\\.RELEASE" "" result)
+        result)))
 
-  (setf (plist-get eglot-workspace-configuration :java)
-        '(:import (:gradle (:enabled t)) :autobuild (:enabled t))
-        (plist-get eglot-workspace-configuration :tailwindCSS)
-        '(:classAttributes ["class" "className"]
-          :experimental (:classRegex ["clsx\\(([^)]*)\\)"
-                                     "cn\\(([^)]*)\\)"
-                                     "cva\\(([^)]*)\\)"]))))
-
-;; This Doom version only installs Java's startup hooks for lsp-mode.
-(add-hook! '(java-mode-local-vars-hook java-ts-mode-local-vars-hook)
-           :append #'lsp!)
-
-(defun my/eglot-tailwindcss ()
-  "Switch this project's current language connection to Tailwind CSS.
-Use `eglot' to switch back to the default language server.  Eglot asks
-before shutting down a connection shared with other project buffers."
-  (interactive)
-  (require 'eglot)
-  (unless (derived-mode-p 'js-mode 'js-ts-mode 'js2-mode 'rjsx-mode
-                          'typescript-mode 'typescript-ts-mode 'tsx-ts-mode
-                          'web-mode 'html-mode 'html-ts-mode
-                          'css-mode 'css-ts-mode 'scss-mode)
-    (user-error "Tailwind switching is only configured for frontend buffers"))
-  (let* ((languages (car (eglot--lookup-mode major-mode)))
-         (eglot-server-programs
-          (cons (cons (mapcar (lambda (entry)
-                                (list (car entry) :language-id (cdr entry)))
-                              languages)
-                      '("tailwindcss-language-server" "--stdio"))
-                eglot-server-programs)))
-    (call-interactively #'eglot)))
+  ;; 如果 .RELEASE 是在参数里传入的，用 filter-args
+  ;; 如果是拦截函数生成的 URL，用这个 around 增强
+  (advice-add 'lsp-java-spring-initializr :around #'my/lsp-java-remove-release-suffix))
 
 ;;(after! tramp
 ;;  ;; 强行将远程服务器上 SDKMAN 的默认 Java 路径加入 TRAMP
@@ -247,6 +220,23 @@ before shutting down a connection shared with other project buffers."
 
 
 (setq enable-remote-dir-locals t)
+
+
+;; 1. 先定义启动函数（放在外面或 inside after! 都可以）
+(defun kotlin-lsp-server-start-fun (port)
+  (list "kotlin-lsp" "--socket" (number-to-string port)))
+
+;; 2. 确保在 lsp-mode 加载后再执行注册逻辑
+(after! lsp-mode
+  (add-to-list 'lsp-language-id-configuration '(kotlin-mode . "kotlin"))
+
+  (lsp-register-client
+   (make-lsp-client
+    :new-connection (lsp-tcp-connection 'kotlin-lsp-server-start-fun)
+    :activation-fn (lsp-activate-on "kotlin")
+    :major-modes '(kotlin-mode)
+    :priority 1  ; <--- 注意：如果你想优先用官方的，建议设为 1
+    :server-id 'kotlin-jb-lsp)))
 
 
 (use-package! treesit-auto
@@ -270,4 +260,22 @@ before shutting down a connection shared with other project buffers."
           python-ts-mode)
          . combobulate-mode))
 
+(use-package! lsp-tailwindcss
+  :after lsp-mode
+  :init
+  (setq lsp-tailwindcss-add-on-mode t)
+  :config
+  (setq lsp-tailwindcss-class-attributes
+        ["class" "className"])
+
+  (setq lsp-tailwindcss-experimental-class-regex
+        ["clsx\\(([^)]*)\\)"
+         "cn\\(([^)]*)\\)"
+         "cva\\(([^)]*)\\)"]))
+
 (add-hook 'css-mode-hook #'rainbow-mode)
+
+
+(after! lsp-tailwindcss
+  (setq lsp-tailwindcss-server-command
+        '("tailwindcss-language-server" "--stdio")))
