@@ -83,12 +83,32 @@
                 lsp-completion-enable-additional-text-edit t)
   (require 'lsp-python-ty)
   (lsp-register-custom-settings
-   '(("ty.completions.completeFunctionParentheses" t t))))
+   '(("ty.disableLanguageServices" nil t)
+     ("ty.diagnosticMode" "workspace")
+     ("ty.showSyntaxErrors" t t)
+     ("ty.inlayHints.variableTypes" t t)
+     ("ty.inlayHints.callArgumentNames" t t)
+     ("ty.completions.autoImport" t t)
+     ("ty.completions.completeFunctionParentheses" t t))))
 
 (defun my/python-lsp-setup ()
   "Use ty for Python language services and Company for completion."
   (setq-local lsp-enabled-clients '(ty-ls)
-              lsp-enable-snippet t)
+              lsp-enable-snippet t
+              lsp-inlay-hint-enable t
+              lsp-semantic-tokens-enable t
+              lsp-eldoc-enable-hover t
+              lsp-signature-auto-activate
+              '(:on-trigger-char :after-completion :on-server-request)
+              lsp-signature-render-documentation t
+              lsp-enable-symbol-highlighting t
+              lsp-enable-imenu t
+              lsp-enable-folding t
+              lsp-headerline-breadcrumb-enable t
+              lsp-modeline-code-actions-enable t
+              lsp-modeline-diagnostics-enable t
+              lsp-completion-show-detail t
+              lsp-completion-show-kind t)
   (require 'company)
   (company-mode 1))
 
