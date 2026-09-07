@@ -79,13 +79,16 @@
 
 
 (after! lsp-mode
-  (setq lsp-enable-snippet nil
-        lsp-completion-enable-additional-text-edit t)
-  (require 'lsp-python-ty))
+  (setq-default lsp-enable-snippet nil
+                lsp-completion-enable-additional-text-edit t)
+  (require 'lsp-python-ty)
+  (lsp-register-custom-settings
+   '(("ty.completions.completeFunctionParentheses" t t))))
 
 (defun my/python-lsp-setup ()
   "Use ty for Python language services and Company for completion."
-  (setq-local lsp-enabled-clients '(ty-ls))
+  (setq-local lsp-enabled-clients '(ty-ls)
+              lsp-enable-snippet t)
   (require 'company)
   (company-mode 1))
 
