@@ -81,9 +81,7 @@
 (after! lsp-mode
   (setq lsp-enable-snippet nil
         lsp-completion-enable-additional-text-edit t)
-  (require 'lsp-python-ty)
-  ;; The bundled client defaults to an add-on; use ty as the primary server.
-  (setf (lsp--client-add-on? (gethash 'ty-ls lsp-clients)) nil))
+  (require 'lsp-python-ty))
 
 (defun my/python-lsp-setup ()
   "Use ty for Python language services and Company for completion."
