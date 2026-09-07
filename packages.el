@@ -54,7 +54,6 @@
 ;; (unpin! t)
 
 
-(package! treesit-auto)
 (package! evil-matchit)
 (package! combobulate)
 (package! lsp-tailwindcss)

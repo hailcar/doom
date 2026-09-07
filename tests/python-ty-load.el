@@ -31,7 +31,7 @@
 (with-temp-buffer
   (python-mode)
   (setq-local buffer-file-name "/tmp/doom-ty-load-check.py"
-              lsp-enabled-clients '(ty-ls))
-  (cl-assert (equal (mapcar #'lsp--client-server-id (lsp--find-clients))
-                    '(ty-ls))))
-(message "PASS: deferred Doom configuration loads and selects ty alone")
+              lsp-enabled-clients '(ty-ls ruff))
+  (cl-assert (equal (sort (mapcar #'lsp--client-server-id (lsp--find-clients)) #'string<)
+                    '(ruff ty-ls))))
+(message "PASS: deferred Doom configuration loads and selects ty and Ruff")
