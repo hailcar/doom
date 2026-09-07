@@ -78,103 +78,21 @@
 
 
 
-(setq lsp-pyright-langserver-command "basedpyright")
-
 (after! lsp-mode
   (setq lsp-enable-snippet nil
-        lsp-completion-enable-additional-text-edit t))
+        lsp-completion-enable-additional-text-edit t)
+  (require 'lsp-python-ty)
+  ;; The bundled client defaults to an add-on; use ty as the primary server.
+  (setf (lsp--client-add-on? (gethash 'ty-ls lsp-clients)) nil))
 
-(after! lsp-pyright
-  (setq lsp-pyright-auto-import-completions t
-        lsp-pyright-type-checking-mode "basic"
-        lsp-pyright-auto-search-paths t)
-
-  ;; basedpyright 1.28+ no longer accepts python.analysis.* settings.
-  ;; lsp-pyright still sends that legacy namespace for several options.
-  (lsp-register-custom-settings
-   '(("basedpyright.analysis.autoImportCompletions"
-      lsp-pyright-auto-import-completions t)
-     ("basedpyright.analysis.autoSearchPaths"
-      lsp-pyright-auto-search-paths t))))
-
-;; Open-source Pyright/BasedPyright does not index every symbol exported by
-;; third-party packages.  Supply Pydantic's public exports through Emacs's
-;; standard completion-at-point API and insert the selected import with isort.
-(defvar my/python-pydantic-symbol-cache (make-hash-table :test #'equal))
-
-(defun my/python-pydantic-symbols ()
-  "Return Pydantic's public symbols for the current Python environment."
-  (when-let ((python
-              (or (when-let ((root (locate-dominating-file
-                                    default-directory ".venv/bin/python")))
-                    (let ((venv-python
-                           (expand-file-name ".venv/bin/python" root)))
-                      (and (file-executable-p venv-python) venv-python)))
-                  (+python-executable-find "python"))))
-    (or (gethash python my/python-pydantic-symbol-cache)
-        (with-temp-buffer
-          (when (zerop
-                 (call-process
-                  python nil t nil "-c"
-                  (concat "import pydantic\n"
-                          "print('\\n'.join(sorted(pydantic.__all__)))")))
-            (let ((symbols (split-string (buffer-string) "\n" t)))
-              (puthash python symbols my/python-pydantic-symbol-cache)
-              symbols))))))
-
-(defun my/python-add-import-with-isort (module symbol)
-  "Add `from MODULE import SYMBOL' to the current buffer using isort."
-  (when-let ((isort (executable-find "isort")))
-    (let ((source (current-buffer))
-          (output (generate-new-buffer " *python-isort*"))
-          (statement (format "from %s import %s" module symbol)))
-      (unwind-protect
-          (let ((status
-                 (call-process-region
-                  (point-min) (point-max) isort nil (list output t) nil
-                  "-" "--add-import" statement)))
-            (if (zerop status)
-                (with-current-buffer source
-                  (replace-buffer-contents output))
-              (message "isort could not add `%s' (exit %s)" statement status)))
-        (kill-buffer output)))))
-
-(defun my/python-pydantic-completion-at-point ()
-  "Complete Pydantic exports and automatically add the selected import."
-  (when (and (derived-mode-p 'python-base-mode)
-             (not (nth 8 (syntax-ppss))))
-    (when-let ((bounds (bounds-of-thing-at-point 'symbol)))
-      (list (car bounds)
-            (cdr bounds)
-            (my/python-pydantic-symbols)
-            :annotation-function
-            (lambda (_candidate) "  [pydantic auto-import]")
-            :exclusive 'no
-            :exit-function
-            (lambda (candidate status)
-              (when (eq status 'finished)
-                (my/python-add-import-with-isort "pydantic" candidate)))))))
-
-(defun my/python-prioritize-pydantic-completion ()
-  "Keep Pydantic completion ahead of LSP completion in Python buffers."
-  (when (derived-mode-p 'python-base-mode)
-    ;; lsp-completion-mode prepends its CAPF after the major-mode hooks run.
-    ;; Reinsert ours at the front; `:exclusive no' preserves the LSP fallback.
-    (remove-hook 'completion-at-point-functions
-                 #'my/python-pydantic-completion-at-point t)
-    (add-hook 'completion-at-point-functions
-              #'my/python-pydantic-completion-at-point nil t)))
-
-(defun my/python-enable-company-completion ()
-  "Enable Company and Pydantic completion for the current Python buffer."
+(defun my/python-lsp-setup ()
+  "Use ty for Python language services and Company for completion."
+  (setq-local lsp-enabled-clients '(ty-ls))
   (require 'company)
-  (my/python-prioritize-pydantic-completion)
   (company-mode 1))
 
-(add-hook 'python-mode-hook #'my/python-enable-company-completion)
-(add-hook 'python-ts-mode-hook #'my/python-enable-company-completion)
-(add-hook 'lsp-completion-mode-hook
-          #'my/python-prioritize-pydantic-completion)
+(add-hook 'python-mode-hook #'my/python-lsp-setup)
+(add-hook 'python-ts-mode-hook #'my/python-lsp-setup)
 
 ;; 使用 key-chord 或者 evil 自带的设置
 (setq evil-escape-key-sequence "fd")

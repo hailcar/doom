@@ -165,7 +165,6 @@
        ;;purescript        ; javascript, but functional
        (python
         +lsp
-        +pyright
         +tree-sitter
         )
        ;;qt                ; the 'cutest' gui framework ever
