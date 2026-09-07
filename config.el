@@ -85,7 +85,26 @@
 ;; Python: ty is the only LSP server; Ruff handles linting and formatting.
 (after! eglot
   (add-to-list 'eglot-server-programs
-               '((python-base-mode :language-id "python") . ("ty" "server"))))
+               '((python-base-mode :language-id "python") . ("ty" "server")))
+
+  ;; Eglot displays insertText, hiding ty's "(import module)" label suffix.
+  (defadvice! my/python-eglot-import-annotation-a (completion)
+    :filter-return #'eglot-completion-at-point
+    (when (and completion (derived-mode-p 'python-base-mode))
+      (let* ((properties (nthcdr 3 completion))
+             (annotate (plist-get properties :annotation-function)))
+        (setf (plist-get (nthcdr 3 completion) :annotation-function)
+              (lambda (candidate)
+                (let* ((item (get-text-property 0 'eglot--lsp-item candidate))
+                       (label (plist-get item :label))
+                       (source
+                        (and (stringp label)
+                             (save-match-data
+                               (when (string-match " (import \\([^)]+\\))\\'" label)
+                                 (match-string 1 label))))))
+                  (concat (when source (concat " — " source))
+                          (when annotate (funcall annotate candidate))))))))
+    completion))
 
 (use-package! flymake-ruff
   :commands flymake-ruff-load)
