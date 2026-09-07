@@ -78,10 +78,6 @@
 
 
 
-(after! lsp-mode
-  (setq lsp-enable-snippet nil
-        lsp-completion-enable-additional-text-edit t))
-
 ;; Python: ty is the only LSP server; Ruff handles linting and formatting.
 (after! eglot
   (add-to-list 'eglot-server-programs
@@ -143,27 +139,81 @@
 (setq evil-escape-delay 0.23) ; 设置连按的时间间隔
 
 
-(after! lsp-java
-  ;; 开启 Gradle 项目自动导入
-  (setq lsp-java-import-gradle-enabled t)
-  ;; 如果你的 Gradle 很大，可以增加内存限制
-  (setq lsp-java-vmargs
-        '("-Xmx2G" "-XX:+UseG1GC" "-XX:+UseStringDeduplication"))
-  ;; 自动构建项目
-  (setq lsp-java-autobuild-enabled t))
+(after! eglot
+  ;; Keep each Java project's JDTLS workspace separate, even for equal basenames.
+  (defun my/eglot-jdtls-contact (_interactive project)
+    (list "jdtls"
+          "--jvm-arg=-Xmx2G"
+          "--jvm-arg=-XX:+UseG1GC"
+          "--jvm-arg=-XX:+UseStringDeduplication"
+          "-data" (expand-file-name (sha1 (project-root project))
+                                    (expand-file-name "jdtls/" doom-cache-dir))
+          :initializationOptions
+          '(:settings (:java (:import (:gradle (:enabled t))
+                             :autobuild (:enabled t))))))
 
-(with-eval-after-load 'lsp-java
-  ;; 定义一个清理函数
-  (defun my/lsp-java-remove-release-suffix (orig-fun &rest args)
-    "在执行原函数后，对结果进行后处理（如果原函数返回的是版本字符串或包含版本信息的列表）"
-    (let ((result (apply orig-fun args)))
-      (if (stringp result)
-          (replace-regexp-in-string "\\.RELEASE" "" result)
-        result)))
+  (add-to-list 'eglot-server-programs
+               '((java-mode java-ts-mode) . my/eglot-jdtls-contact))
+  (add-to-list 'eglot-server-programs
+               '((kotlin-mode kotlin-ts-mode) . ("kotlin-lsp" "--stdio")))
+  (add-to-list 'eglot-server-programs
+               '(((js-mode :language-id "javascript")
+                  (js-ts-mode :language-id "javascript")
+                  (js2-mode :language-id "javascript")
+                  (rjsx-mode :language-id "javascriptreact")
+                  (typescript-mode :language-id "typescript")
+                  (typescript-ts-mode :language-id "typescript")
+                  (tsx-ts-mode :language-id "typescriptreact"))
+                 . ("typescript-language-server" "--stdio")))
+  (add-to-list 'eglot-server-programs
+               '(((web-mode :language-id "html")
+                  (html-mode :language-id "html")
+                  (html-ts-mode :language-id "html"))
+                 . ("vscode-html-language-server" "--stdio")))
+  (add-to-list 'eglot-server-programs
+               '(((css-mode :language-id "css")
+                  (css-ts-mode :language-id "css")
+                  (scss-mode :language-id "scss"))
+                 . ("vscode-css-language-server" "--stdio")))
+  (add-to-list 'eglot-server-programs
+               '(((json-mode :language-id "json")
+                  (json-ts-mode :language-id "json")
+                  (js-json-mode :language-id "json"))
+                 . ("vscode-json-language-server" "--stdio")))
+  (add-to-list 'eglot-server-programs
+               '((yaml-mode yaml-ts-mode) . ("yaml-language-server" "--stdio")))
 
-  ;; 如果 .RELEASE 是在参数里传入的，用 filter-args
-  ;; 如果是拦截函数生成的 URL，用这个 around 增强
-  (advice-add 'lsp-java-spring-initializr :around #'my/lsp-java-remove-release-suffix))
+  (setf (plist-get eglot-workspace-configuration :java)
+        '(:import (:gradle (:enabled t)) :autobuild (:enabled t))
+        (plist-get eglot-workspace-configuration :tailwindCSS)
+        '(:classAttributes ["class" "className"]
+          :experimental (:classRegex ["clsx\\(([^)]*)\\)"
+                                     "cn\\(([^)]*)\\)"
+                                     "cva\\(([^)]*)\\)"]))))
+
+;; This Doom version only installs Java's startup hooks for lsp-mode.
+(add-hook! '(java-mode-local-vars-hook java-ts-mode-local-vars-hook)
+           :append #'lsp!)
+
+(defun my/eglot-tailwindcss ()
+  "Switch this project's current language connection to Tailwind CSS.
+Use `eglot' to switch back to the default language server.  Eglot asks
+before shutting down a connection shared with other project buffers."
+  (interactive)
+  (require 'eglot)
+  (unless (derived-mode-p 'js-mode 'js-ts-mode 'js2-mode 'rjsx-mode
+                          'typescript-mode 'typescript-ts-mode 'tsx-ts-mode
+                          'web-mode 'html-mode 'html-ts-mode
+                          'css-mode 'css-ts-mode 'scss-mode)
+    (user-error "Tailwind switching is only configured for frontend buffers"))
+  (let* ((languages (car (eglot--lookup-mode major-mode)))
+         (eglot-server-programs
+          (cons (cons (mapcar (lambda (entry)
+                                (list (car entry) :language-id (cdr entry)))
+                              languages)
+                      '("tailwindcss-language-server" "--stdio"))
+                eglot-server-programs)))
+    (call-interactively #'eglot)))
 
 ;;(after! tramp
 ;;  ;; 强行将远程服务器上 SDKMAN 的默认 Java 路径加入 TRAMP
@@ -182,23 +232,6 @@
 
 
 (setq enable-remote-dir-locals t)
-
-
-;; 1. 先定义启动函数（放在外面或 inside after! 都可以）
-(defun kotlin-lsp-server-start-fun (port)
-  (list "kotlin-lsp" "--socket" (number-to-string port)))
-
-;; 2. 确保在 lsp-mode 加载后再执行注册逻辑
-(after! lsp-mode
-  (add-to-list 'lsp-language-id-configuration '(kotlin-mode . "kotlin"))
-
-  (lsp-register-client
-   (make-lsp-client
-    :new-connection (lsp-tcp-connection 'kotlin-lsp-server-start-fun)
-    :activation-fn (lsp-activate-on "kotlin")
-    :major-modes '(kotlin-mode)
-    :priority 1  ; <--- 注意：如果你想优先用官方的，建议设为 1
-    :server-id 'kotlin-jb-lsp)))
 
 
 (use-package! treesit-auto
@@ -222,22 +255,4 @@
           python-ts-mode)
          . combobulate-mode))
 
-(use-package! lsp-tailwindcss
-  :after lsp-mode
-  :init
-  (setq lsp-tailwindcss-add-on-mode t)
-  :config
-  (setq lsp-tailwindcss-class-attributes
-        ["class" "className"])
-
-  (setq lsp-tailwindcss-experimental-class-regex
-        ["clsx\\(([^)]*)\\)"
-         "cn\\(([^)]*)\\)"
-         "cva\\(([^)]*)\\)"]))
-
 (add-hook 'css-mode-hook #'rainbow-mode)
-
-
-(after! lsp-tailwindcss
-  (setq lsp-tailwindcss-server-command
-        '("tailwindcss-language-server" "--stdio")))
