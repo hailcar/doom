@@ -279,3 +279,31 @@
 (after! lsp-tailwindcss
   (setq lsp-tailwindcss-server-command
         '("tailwindcss-language-server" "--stdio")))
+
+(use-package! visual-fill-column
+  :commands visual-fill-column-mode
+  :config
+  (advice-add #'text-scale-adjust :after #'visual-fill-column-adjust))
+
+(use-package! nov
+  :mode ("\\.epub\\'" . nov-mode)
+  :hook (nov-mode . my/nov-reading-setup)
+  :config
+  ;; Let visual-line-mode wrap text as the reading window is resized.
+  (setq nov-text-width t
+        nov-variable-pitch t)
+
+  (defun my/nov-reading-setup ()
+    "Use a centered reading column and buffer-local fonts for EPUBs."
+    (setq-local visual-fill-column-width 90
+                visual-fill-column-center-text t
+                line-spacing 0.25)
+    ;; Emacs 29+ uses shr-text for prose, leaving code in a monospace face.
+    (face-remap-add-relative 'shr-text
+                             :family "Noto Serif CJK SC" :height 1.15)
+    (face-remap-add-relative 'shr-code
+                             :family "Liberation Mono")
+    (display-line-numbers-mode -1)
+    (hl-line-mode -1)
+    (visual-line-mode 1)
+    (visual-fill-column-mode 1)))
