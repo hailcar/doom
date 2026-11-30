@@ -40,8 +40,43 @@
 
 ;; If you use `org' and don't want your org files in the default location below,
 ;; change `org-directory'. It must be set before org loads!
-(setq org-directory "~/org/")
+(setq org-directory "~/Documents/Org/"
+      org-agenda-files '("~/Documents/Org/"))
 
+(setq org-roam-directory (file-truename "~/Documents/Org/roam"))
+
+(after! org-roam
+  (setq org-roam-capture-templates
+        '(("d" "随手记" plain "%?"
+           :target (file+head "notes/%<%Y%m%d%H%M%S>-${slug}.org"
+                              "#+title: ${title}\n\n")
+           :unnarrowed t)
+          ("p" "项目" plain
+           "* 目标\n%?\n\n* 下一步\n- [ ] \n\n* 相关笔记\n"
+           :target (file+head "projects/%<%Y%m%d%H%M%S>-${slug}.org"
+                              "#+title: ${title}\n#+filetags: :project:\n\n")
+           :unnarrowed t)
+          ("r" "读书笔记" plain (file "~/.config/doom/templates/reading.org")
+           :target (file+head "reading/%<%Y%m%d%H%M%S>-${slug}.org"
+                              "#+title: ${title}\n#+filetags: :reading:\n\n")
+           :unnarrowed t)
+          ("m" "会议纪要" plain
+           "时间：%U\n参会人：%^{参会人}\n\n* 讨论\n%?\n\n* 决定\n\n* 行动项\n- [ ] "
+           :target (file+head "meetings/%<%Y%m%d%H%M%S>-${slug}.org"
+                              "#+title: ${title}\n#+filetags: :meeting:\n\n")
+           :unnarrowed t))))
+
+(after! org-roam-dailies
+  (setq org-roam-dailies-directory "daily/"
+        org-roam-dailies-capture-templates
+        '(("d" "当天记录" entry "* %<%H:%M> %?"
+           :target (file+head "%<%Y-%m-%d>.org"
+                              "#+title: %<%Y-%m-%d>\n\n")
+           :unnarrowed t)
+          ("m" "短会" entry "* %<%H:%M> %^{主题} :meeting:\n%?"
+           :target (file+head "%<%Y-%m-%d>.org"
+                              "#+title: %<%Y-%m-%d>\n\n")
+           :unnarrowed t))))
 
 ;; Whenever you reconfigure a package, make sure to wrap your config in an
 ;; `after!' block, otherwise Doom's defaults may override your settings. E.g.
