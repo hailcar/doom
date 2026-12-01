@@ -40,43 +40,140 @@
 
 ;; If you use `org' and don't want your org files in the default location below,
 ;; change `org-directory'. It must be set before org loads!
-(setq org-directory "~/Documents/Org/"
-      org-agenda-files '("~/Documents/Org/"))
+(setq org-directory (expand-file-name "~/Documents/Org/")
+      org-roam-directory (file-truename (expand-file-name "roam/" org-directory))
+      org-roam-dailies-directory "daily/")
 
-(setq org-roam-directory (file-truename "~/Documents/Org/roam"))
+(after! org
+  ;; Doom's default refile targets already use the Agenda file list.
+  (when (listp org-agenda-files)
+    (add-to-list 'org-agenda-files org-directory t)
+    (add-to-list 'org-agenda-files (expand-file-name "projects/" org-roam-directory) t))
+  (setf (alist-get "t" org-capture-templates nil nil #'equal)
+        '("Inbox 任务" entry (file+headline +org-capture-todo-file "Inbox")
+          "* TODO %?\n%U\n%i\n%a")))
+
+(after! org-agenda
+  (setf (alist-get "P" org-agenda-custom-commands nil nil #'equal)
+        '("项目与 Inbox"
+          ((agenda "")
+           (tags-todo "+next"
+                      ((org-agenda-overriding-header "下一步行动")))
+           (alltodo ""
+                    ((org-agenda-files (list (expand-file-name +org-capture-todo-file org-directory)))
+                     (org-agenda-overriding-header "Inbox 待办")))
+           (tags-todo (format "+project|+TODO=\"WAIT\"|+FILE=%S"
+                              (file-truename (expand-file-name +org-capture-projects-file org-directory)))
+                      ((org-agenda-overriding-header "项目待办与等待项")))))))
+
+(defun my/org-merge-capture-templates (templates existing)
+  "Replace the matching keys in EXISTING with TEMPLATES."
+  (append templates (seq-remove (lambda (entry) (assoc (car entry) templates)) existing)))
+
+(defun my/org-roam-capture-file (node)
+  "Choose the path for a new Roam NODE."
+  (let* ((directory (expand-file-name (org-capture-get :my/roam-directory)
+                                      org-roam-directory))
+         (timestamp (string-trim (org-capture-fill-template "%<%Y%m%d%H%M%S>")))
+         ;; Leave space for a collision suffix even with a long Unicode title.
+         (slug (string-limit (org-roam-node-slug node) 48))
+         (stem (expand-file-name (concat timestamp "-" (if (string-empty-p slug) "note" slug))
+                                 directory))
+         (file (concat stem ".org")))
+    (make-directory directory t)
+    (if (or (file-exists-p file) (file-symlink-p file) (org-find-base-buffer-visiting file))
+        (concat stem "-" (org-roam-node-id node) ".org")
+      file)))
+
+(defun my/org-roam-note-template (key description directory body &optional tag)
+  "Build a Roam capture template.  TAG marks a structured new-node template."
+  (list key description 'plain body
+        :target '(file "${my/org-roam-capture-file}")
+        :my/roam-directory directory
+        :my/roam-tag tag
+        :unnarrowed t))
+
+(defun my/org-roam-write-note-header-h ()
+  "Insert file metadata for a newly captured note after Org-roam creates its ID."
+  (when (and (org-capture-get :my/roam-directory)
+             (org-roam-capture--get :new-file))
+    ;; Writing the title directly keeps text like %CPU out of template expansion.
+    (let ((title (org-roam-node-title org-roam-capture--node))
+          (tag (org-capture-get :my/roam-tag)))
+      (save-excursion
+        (org-roam-end-of-meta-data 'drawers)
+        (insert "#+title: " title "\n")
+        (when tag
+          (insert "#+filetags: :" tag ":\n"))
+        (when (equal tag "project")
+          (insert "#+category: " title "\n"))
+        (insert "\n")))))
+
+(defun my/org-roam-require-new-note-h ()
+  "Prevent structured capture templates from appending to existing nodes."
+  (when (and (org-capture-get :my/roam-tag)
+             (org-capture-get :original-buffer)
+             (org-roam-node-file org-roam-capture--node))
+    (user-error "请使用 org-roam-node-find 打开已有节点，结构化模板用于新建节点"))
+  nil)
 
 (after! org-roam
-  (setq org-roam-capture-templates
-        '(("d" "随手记" plain "%?"
-           :target (file+head "notes/%<%Y%m%d%H%M%S>-${slug}.org"
-                              "#+title: ${title}\n\n")
-           :unnarrowed t)
-          ("p" "项目" plain
-           "* 目标\n%?\n\n* 下一步\n- [ ] \n\n* 相关笔记\n"
-           :target (file+head "projects/%<%Y%m%d%H%M%S>-${slug}.org"
-                              "#+title: ${title}\n#+filetags: :project:\n\n")
-           :unnarrowed t)
-          ("r" "读书笔记" plain (file "~/.config/doom/templates/reading.org")
-           :target (file+head "reading/%<%Y%m%d%H%M%S>-${slug}.org"
-                              "#+title: ${title}\n#+filetags: :reading:\n\n")
-           :unnarrowed t)
-          ("m" "会议纪要" plain
-           "时间：%U\n参会人：%^{参会人}\n\n* 讨论\n%?\n\n* 决定\n\n* 行动项\n- [ ] "
-           :target (file+head "meetings/%<%Y%m%d%H%M%S>-${slug}.org"
-                              "#+title: ${title}\n#+filetags: :meeting:\n\n")
-           :unnarrowed t))))
+  (let* ((templates (expand-file-name "templates/org-roam/" doom-user-dir))
+         (source (list 'file (expand-file-name "source.org" templates))))
+    (setq org-roam-capture-templates
+          (my/org-merge-capture-templates
+           (list
+            (my/org-roam-note-template "d" "随手记" "notes/" "%?")
+            (my/org-roam-note-template "p" "项目" "projects/"
+                                      (list 'file (expand-file-name "project.org" templates)) "project")
+            (my/org-roam-note-template "r" "读书笔记" "reading/" source "reading")
+            (my/org-roam-note-template "m" "会议纪要" "meetings/"
+                                      "时间：%U\n参会人：%^{参会人}\n\n* 讨论\n%?\n\n* 决定\n\n* 行动项\n- [ ] "
+                                      "meeting")
+            (my/org-roam-note-template "s" "来源笔记" "sources/" source "source")
+            (my/org-roam-note-template "k" "概念笔记" "concepts/"
+                                      (list 'file (expand-file-name "concept.org" templates)) "concept")
+            (my/org-roam-note-template "h" "主题索引" "hubs/"
+                                      (list 'file (expand-file-name "hub.org" templates)) "hub"))
+           org-roam-capture-templates)))
+  (add-hook 'org-roam-capture-new-node-hook #'my/org-roam-write-note-header-h)
+  (add-hook 'org-roam-capture-preface-hook #'my/org-roam-require-new-note-h))
+
+(defconst my/org-roam-daily-file-template "%<%Y-%m-%d>.org"
+  "The file path template for an Org-roam daily note.")
+
+(defun my/org-roam-prepare-daily-h ()
+  "Create the daily directory on demand and leave existing files as-is on visits."
+  (when (org-capture-get :my/daily)
+    (make-directory org-roam-directory t)
+    ;; Goto uses capture targeting but does not set :original-buffer.
+    (unless (org-capture-get :original-buffer)
+      (org-capture-put :template nil)
+      (let ((file (expand-file-name (string-trim (org-capture-fill-template my/org-roam-daily-file-template))
+                                    org-roam-directory)))
+        (when (or (file-exists-p file) (org-find-base-buffer-visiting file))
+          (set-buffer (org-capture-target-buffer file))
+          (widen)
+          (goto-char (point-min))
+          (or (org-id-get) (org-roam-node-id org-roam-capture--node)))))))
 
 (after! org-roam-dailies
-  (setq org-roam-dailies-directory "daily/"
-        org-roam-dailies-capture-templates
-        '(("d" "当天记录" entry "* %<%H:%M> %?"
-           :target (file+head "%<%Y-%m-%d>.org"
-                              "#+title: %<%Y-%m-%d>\n\n")
-           :unnarrowed t)
-          ("m" "短会" entry "* %<%H:%M> %^{主题} :meeting:\n%?"
-           :target (file+head "%<%Y-%m-%d>.org"
-                              "#+title: %<%Y-%m-%d>\n\n")
-           :unnarrowed t))))
+  (let* ((daily-head (concat "#+title: %<%Y-%m-%d>\n#+filetags: :daily:\n\n"
+                             "* 今日重点\n\n* 记录\n\n* 今天学到的\n\n* 待整理\n"))
+         (log-target (list 'file+head+olp my/org-roam-daily-file-template daily-head '("记录")))
+         (review-target (list 'file+head+olp my/org-roam-daily-file-template daily-head '("每周回顾"))))
+    (setq org-roam-dailies-capture-templates
+          (my/org-merge-capture-templates
+           `(("d" "当天记录" entry "* %<%H:%M> %?"
+              :target ,log-target :my/daily t :unnarrowed t)
+             ("m" "短会" entry "* %<%H:%M> %^{主题} :meeting:\n%?"
+              :target ,log-target :my/daily t :unnarrowed t)
+             ("w" "每周回顾" entry
+              (file ,(expand-file-name "templates/org-roam/weekly-review.org" doom-user-dir))
+              :target ,review-target :my/daily t :unnarrowed t))
+           org-roam-dailies-capture-templates)))
+  ;; Dailies sets the capture time before this hook resolves the path.
+  (add-hook 'org-roam-capture-preface-hook #'my/org-roam-prepare-daily-h 10))
 
 ;; Whenever you reconfigure a package, make sure to wrap your config in an
 ;; `after!' block, otherwise Doom's defaults may override your settings. E.g.
